@@ -102,11 +102,9 @@ func (c *Client) fetchOrderSummaries(ctx context.Context, opts FetchOptions) ([]
 
 		summaries, err := c.fetchYearOrders(year, parser, opts)
 		if err != nil {
-			c.logger.Warn("failed to fetch orders for year",
-				"year", year,
-				"error", err,
-			)
-			continue
+			// Fail rather than skip: an unreadable year (CAPTCHA, expired
+			// session) would otherwise look like a year with no new orders.
+			return nil, fmt.Errorf("fetch orders for %d: %w", year, err)
 		}
 
 		// Filter by date range if specified

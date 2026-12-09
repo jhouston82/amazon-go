@@ -1,6 +1,7 @@
 package amazon
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -79,5 +80,37 @@ func TestParseOrderList_CaptchaPageIsAnError(t *testing.T) {
 	_, err := NewParser().ParseOrderList(strings.NewReader(html))
 	if err == nil || !strings.Contains(err.Error(), "CAPTCHA") {
 		t.Fatalf("expected CAPTCHA error, got %v", err)
+	}
+}
+
+// A year whose order list cannot be read (CAPTCHA, expired session) must fail
+// the fetch; returning zero orders would look like a quiet day.
+func TestFetchOrders_UnreadableYearIsAnError(t *testing.T) {
+	restore := replaceDefaultTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`<html><body><form action="/errors/validateCaptcha"></form></body></html>`)),
+			Request:    req,
+		}, nil
+	}))
+	t.Cleanup(restore)
+
+	cookieFile := t.TempDir() + "/cookies.json"
+	store, err := NewCookieStore(cookieFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addEssentialTestCookies(store)
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(WithCookieFile(cookieFile), WithAutoSave(false), WithRateLimit(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := client.FetchOrders(context.Background(), FetchOptions{Year: 2026}); err == nil {
+		t.Fatal("expected an error when the order list is a CAPTCHA page")
 	}
 }
