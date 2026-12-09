@@ -43,6 +43,9 @@ func (p *Parser) parseOrderListPage(r io.Reader) ([]*OrderSummary, int, error) {
 	// Find all order cards. The legacy no-JS page uses .js-order-card and still
 	// exposes orderID links even when newer /your-orders pages encrypt content.
 	cards := doc.Find(".js-order-card, .order-card")
+	if cards.Length() == 0 && isAmazonCaptchaPage(doc) {
+		return nil, 0, fmt.Errorf("amazon is asking for a CAPTCHA (requests throttled): wait and retry later")
+	}
 	cards.Each(func(i int, s *goquery.Selection) {
 		order, err := p.parseOrderCard(s)
 		if err != nil {
@@ -746,4 +749,14 @@ func parsePaymentMethod(method string) (cardType, lastFour string) {
 	}
 
 	return cardType, lastFour
+}
+
+// isAmazonCaptchaPage reports whether Amazon served its CAPTCHA challenge
+// instead of the requested page.
+func isAmazonCaptchaPage(doc *goquery.Document) bool {
+	if doc.Find("form[action*='validateCaptcha']").Length() > 0 {
+		return true
+	}
+	html, _ := doc.Html()
+	return strings.Contains(strings.ToLower(html), "captcha")
 }

@@ -70,3 +70,14 @@ func TestFetchYearOrders_DigitalOrderDoesNotStopPaging(t *testing.T) {
 		t.Fatalf("got %d orders, want 12 (9 from page 1 + 3 from page 2)", len(got))
 	}
 }
+
+// Amazon answers a throttled client with a CAPTCHA page. That must surface as
+// an error, not as an empty order history that looks like "no new orders".
+func TestParseOrderList_CaptchaPageIsAnError(t *testing.T) {
+	html := `<html><body><form method="get" action="/errors/validateCaptcha">` +
+		`<p>Enter the characters you see below</p><img src="https://images-na.ssl-images-amazon.com/captcha/abc/Captcha_xyz.jpg"></form></body></html>`
+	_, err := NewParser().ParseOrderList(strings.NewReader(html))
+	if err == nil || !strings.Contains(err.Error(), "CAPTCHA") {
+		t.Fatalf("expected CAPTCHA error, got %v", err)
+	}
+}
