@@ -114,3 +114,49 @@ func TestFetchOrders_UnreadableYearIsAnError(t *testing.T) {
 		t.Fatal("expected an error when the order list is a CAPTCHA page")
 	}
 }
+
+// Amazon lists orders newest first, so once a page's orders are all older
+// than the requested start date there is nothing more to read. A 14-day sync
+// must not walk the whole year's history (that is what gets throttled).
+func TestFetchYearOrders_StopsAfterPageOlderThanStartDate(t *testing.T) {
+	requested := map[string]bool{}
+	restore := replaceDefaultTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		idx := req.URL.Query().Get("startIndex")
+		requested[idx] = true
+		date := "December 1, 2026"
+		if idx != "" {
+			date = "October 1, 2026" // page 2 and beyond: older than the window
+		}
+		var b strings.Builder
+		b.WriteString("<html><title>Your Orders</title><body>")
+		for i := 0; i < 10; i++ {
+			fmt.Fprintf(&b, `<div class="js-order-card"><div>Order placed %s</div><div>Order Total $10.00</div>`+
+				`<a href="/gp/css/summary/print.html?orderID=11%s-0000000-000000%d">Order details</a></div>`, date, map[bool]string{true: "1", false: "2"}[idx == ""], i)
+		}
+		b.WriteString("</body></html>")
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(b.String())), Request: req}, nil
+	}))
+	t.Cleanup(restore)
+
+	cookieFile := t.TempDir() + "/cookies.json"
+	store, err := NewCookieStore(cookieFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addEssentialTestCookies(store)
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(WithCookieFile(cookieFile), WithAutoSave(false), WithRateLimit(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Date(2026, 11, 24, 0, 0, 0, 0, time.Local)
+	if _, err := client.fetchYearOrders(2026, NewParser(), FetchOptions{StartDate: start}); err != nil {
+		t.Fatal(err)
+	}
+	if requested["20"] {
+		t.Fatalf("kept paging past a page entirely older than the start date: %v", requested)
+	}
+}

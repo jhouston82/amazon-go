@@ -173,9 +173,14 @@ func (c *Client) isWithinDateRange(date time.Time, opts FetchOptions) bool {
 func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([]*OrderSummary, error) {
 	var allSummaries []*OrderSummary
 	startIndex := 0
-	pageSize := 10 // Amazon typically shows 10 orders per page
+	pageSize := 10       // Amazon typically shows 10 orders per page
+	const maxPages = 200 // safety cap: 2,000 orders in one year
 
-	for {
+	for page := 0; ; page++ {
+		if page >= maxPages {
+			return allSummaries, fmt.Errorf("order history for %d exceeded %d pages; stopping", year, maxPages)
+		}
+
 		// Build URL with pagination
 		orderURL := c.buildOrderListURL(year, startIndex)
 
@@ -209,6 +214,12 @@ func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([
 			break
 		}
 
+		// Orders are listed newest first: once a whole page predates the
+		// requested window, later pages are older still.
+		if pageOlderThan(summaries, opts.StartDate) {
+			break
+		}
+
 		// Check if we got a full page (more pages likely available). Count
 		// cards, not parsed orders: skipped digital orders still fill the page.
 		if cardCount < pageSize {
@@ -219,6 +230,25 @@ func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([
 	}
 
 	return allSummaries, nil
+}
+
+// pageOlderThan reports whether every dated order on a page is before start.
+// A page with no dated orders, or no start date, never ends pagination.
+func pageOlderThan(summaries []*OrderSummary, start time.Time) bool {
+	if start.IsZero() {
+		return false
+	}
+	dated := 0
+	for _, s := range summaries {
+		if s.Date.IsZero() {
+			continue
+		}
+		dated++
+		if !s.Date.Before(start) {
+			return false
+		}
+	}
+	return dated > 0
 }
 
 // buildOrderListURL builds the URL for the order list page
