@@ -21,19 +21,29 @@ func NewParser() *Parser {
 
 // ParseOrderList parses the order list page and returns order summaries
 func (p *Parser) ParseOrderList(r io.Reader) ([]*OrderSummary, error) {
+	orders, _, err := p.parseOrderListPage(r)
+	return orders, err
+}
+
+// parseOrderListPage parses an order-list page and also reports how many
+// order cards it held, including cards it skipped (digital or unparseable).
+// Pagination must follow the card count: a full page with one digital order
+// yields fewer orders than the page size yet more pages still follow.
+func (p *Parser) parseOrderListPage(r io.Reader) ([]*OrderSummary, int, error) {
 	doc, err := goquery.NewDocumentFromReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse HTML: %w", err)
+		return nil, 0, fmt.Errorf("failed to parse HTML: %w", err)
 	}
 	if isAmazonLoginPage(doc) {
-		return nil, fmt.Errorf("amazon session expired: received sign-in page")
+		return nil, 0, fmt.Errorf("amazon session expired: received sign-in page")
 	}
 
 	var orders []*OrderSummary
 
 	// Find all order cards. The legacy no-JS page uses .js-order-card and still
 	// exposes orderID links even when newer /your-orders pages encrypt content.
-	doc.Find(".js-order-card, .order-card").Each(func(i int, s *goquery.Selection) {
+	cards := doc.Find(".js-order-card, .order-card")
+	cards.Each(func(i int, s *goquery.Selection) {
 		order, err := p.parseOrderCard(s)
 		if err != nil {
 			// Log error but continue parsing other orders
@@ -44,7 +54,7 @@ func (p *Parser) ParseOrderList(r io.Reader) ([]*OrderSummary, error) {
 		}
 	})
 
-	return orders, nil
+	return orders, cards.Length(), nil
 }
 
 // parseOrderCard extracts order summary from an order card element

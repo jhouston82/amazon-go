@@ -192,7 +192,7 @@ func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([
 			return allSummaries, fmt.Errorf("failed to fetch orders: %w", err)
 		}
 
-		summaries, err := parser.ParseOrderList(resp.Body)
+		summaries, cardCount, err := parser.parseOrderListPage(resp.Body)
 		resp.Body.Close()
 
 		if err != nil {
@@ -200,7 +200,7 @@ func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([
 		}
 
 		// No more orders found
-		if len(summaries) == 0 {
+		if cardCount == 0 {
 			break
 		}
 
@@ -211,8 +211,9 @@ func (c *Client) fetchYearOrders(year int, parser *Parser, opts FetchOptions) ([
 			break
 		}
 
-		// Check if we got a full page (more pages likely available)
-		if len(summaries) < pageSize {
+		// Check if we got a full page (more pages likely available). Count
+		// cards, not parsed orders: skipped digital orders still fill the page.
+		if cardCount < pageSize {
 			break
 		}
 

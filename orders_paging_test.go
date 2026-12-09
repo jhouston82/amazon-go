@@ -1,0 +1,72 @@
+package amazon
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// orderListPage renders one order-history page with the given order IDs.
+func orderListPage(ids []string) string {
+	var b strings.Builder
+	b.WriteString("<html><title>Your Orders</title><body>")
+	for _, id := range ids {
+		fmt.Fprintf(&b, `<div class="js-order-card"><div>Order placed November 26, 2026</div>`+
+			`<div>Order Total $10.00</div><a href="/gp/css/summary/print.html?orderID=%s">Order details</a></div>`, id)
+	}
+	b.WriteString("</body></html>")
+	return b.String()
+}
+
+// A full page that includes a digital order (skipped by the parser) must not
+// end pagination: paging follows the cards on the page, not the orders kept.
+func TestFetchYearOrders_DigitalOrderDoesNotStopPaging(t *testing.T) {
+	page1 := []string{"D01-0000000-0000000"}
+	for i := 1; i <= 9; i++ {
+		page1 = append(page1, fmt.Sprintf("111-0000000-000000%d", i))
+	}
+	page2 := []string{"112-0000000-0000001", "112-0000000-0000002", "112-0000000-0000003"}
+
+	restore := replaceDefaultTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		ids := page1
+		switch req.URL.Query().Get("startIndex") {
+		case "":
+		case "10":
+			ids = page2
+		default:
+			ids = nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(orderListPage(ids))),
+			Request:    req,
+		}, nil
+	}))
+	t.Cleanup(restore)
+
+	cookieFile := t.TempDir() + "/cookies.json"
+	store, err := NewCookieStore(cookieFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addEssentialTestCookies(store)
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(WithCookieFile(cookieFile), WithAutoSave(false), WithRateLimit(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := client.fetchYearOrders(2026, NewParser(), FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 12 {
+		t.Fatalf("got %d orders, want 12 (9 from page 1 + 3 from page 2)", len(got))
+	}
+}
